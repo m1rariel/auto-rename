@@ -30,5 +30,11 @@ for title in ["Project Notes", "План работы"] {
     let untouched = try Data(contentsOf: existing)
     guard output.contains(title + " 2.png"), process.terminationStatus == 0,
           restored == bytes, untouched == Data("keep".utf8) else { exit(1) }
+    let watcher = Process()
+    watcher.executableURL = process.executableURL
+    watcher.arguments = ["--watch-test", source.path]
+    try watcher.run()
+    watcher.waitUntilExit()
+    guard watcher.terminationStatus == 0 else { exit(1) }
 }
-print("OCR, collision and undo checks passed")
+print("OCR, collision, folder monitoring and undo checks passed")

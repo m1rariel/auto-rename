@@ -84,6 +84,7 @@ final class App: NSObject, NSApplicationDelegate {
     let undo = NSMenuItem()
     var changes = [Change]()
     var directory: URL?
+    private var watchSession = UUID()
     var seen = Set<String>()
     var pending = [String: Stamp]()
     var timer: Timer?
@@ -133,6 +134,7 @@ final class App: NSObject, NSApplicationDelegate {
     }
 
     @objc func toggleWatch() {
+        watchSession = UUID()
         if directory != nil {
             timer?.invalidate()
             directory = nil
@@ -179,15 +181,16 @@ final class App: NSObject, NSApplicationDelegate {
 
     func process(_ files: [URL], automatic: Bool) {
         busy = true
+        let session = watchSession
         Task {
             defer { busy = false; item.button?.title = "" }
             for (index, url) in files.enumerated() {
-                if automatic && directory == nil { break }
+                if automatic && (directory == nil || session != watchSession) { break }
                 item.button?.title = " \(index + 1)/\(files.count)"
                 do {
                     let stamp = try Stamp(url)
                     var name = try await Task.detached { try suggest(url) }.value
-                    if automatic && directory != url.deletingLastPathComponent() { break }
+                    if automatic && session != watchSession { break }
                     if !automatic {
                         let alert = NSAlert()
                         alert.messageText = "Новое имя снимка"
@@ -246,5 +249,29 @@ if CommandLine.arguments.dropFirst().first == "--test" {
 }
 let app = NSApplication.shared
 let delegate = App()
+if CommandLine.arguments.dropFirst().first == "--watch-test", CommandLine.arguments.count == 3 {
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+    let existing = folder.appendingPathComponent("Screenshot Existing.png")
+    let incoming = folder.appendingPathComponent("Screenshot New.png")
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: CommandLine.arguments[2]), to: existing)
+    delegate.directory = folder
+    delegate.seen = Set(try delegate.files(in: folder).map(\.path))
+    try FileManager.default.copyItem(at: existing, to: incoming)
+    delegate.scan()
+    precondition(!delegate.busy)
+    delegate.scan()
+    let deadline = Date(timeIntervalSinceNow: 15)
+    while delegate.busy && Date() < deadline {
+        RunLoop.main.run(until: Date(timeIntervalSinceNow: 0.05))
+    }
+    let renamed = delegate.changes.count == 1 && FileManager.default.fileExists(atPath: existing.path)
+    delegate.revert()
+    delegate.scan()
+    delegate.scan()
+    let restored = !delegate.busy && FileManager.default.fileExists(atPath: incoming.path)
+    try FileManager.default.removeItem(at: folder)
+    exit(renamed && restored ? 0 : 1)
+}
 app.delegate = delegate
 app.run()
